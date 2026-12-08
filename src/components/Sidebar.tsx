@@ -30,9 +30,11 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "analysis", label: "Análise", icon: Table },
     { id: "release", label: "Liberar & Cancelar", icon: CheckSquare },
-    { id: "fw27", label: FW27_ATIVA ? "Sugestão FW27" : "FW27 (encerrado)", icon: Sparkles },
+    { id: "fw27", label: FW27_ATIVA ? "Sugestão FW27" : "FW27 encerrado", icon: Sparkles },
     { id: "sync", label: "Banco", icon: Database },
   ].filter((it) => it.id !== "fw27" || FW27_ATIVA || userProfile?.role === "master");
+  // FW27 encerrado: item pequeno, só para o master consultar
+  const compacto = (id: string) => id === "fw27" && !FW27_ATIVA;
 
   return (
     <>
@@ -64,14 +66,15 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
               key={item.id}
               onClick={() => setActiveTab(item.id)}
               className={cn(
-                "w-full flex items-center space-x-3 px-4 py-3 rounded-2xl transition-all duration-200",
+                "w-full flex items-center rounded-2xl transition-all duration-200",
+                compacto(item.id) ? "space-x-2 px-4 py-1.5" : "space-x-3 px-4 py-3",
                 activeTab === item.id
                   ? "bg-black text-white shadow-lg shadow-black/10 scale-[1.02]"
-                  : "text-gray-500 hover:bg-gray-50 hover:text-black"
+                  : compacto(item.id) ? "text-gray-400 hover:bg-gray-50 hover:text-black" : "text-gray-500 hover:bg-gray-50 hover:text-black"
               )}
             >
-              <item.icon size={20} />
-              <span className="font-bold text-sm">{item.label}</span>
+              <item.icon size={compacto(item.id) ? 13 : 20} />
+              <span className={cn("font-bold", compacto(item.id) ? "text-[11px]" : "text-sm")}>{item.label}</span>
             </button>
           ))}
         </nav>
@@ -160,12 +163,13 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
             )}
           >
             <div className={cn(
-              "p-2 rounded-xl transition-colors",
+              "rounded-xl transition-colors",
+              compacto(item.id) ? "p-1" : "p-2",
               activeTab === item.id ? "bg-black text-white shadow-md" : "bg-transparent"
             )}>
-              <item.icon size={20} />
+              <item.icon size={compacto(item.id) ? 14 : 20} />
             </div>
-            <span className="text-[10px] font-bold uppercase tracking-tighter">
+            <span className={cn("font-bold uppercase tracking-tighter", compacto(item.id) ? "text-[8px]" : "text-[10px]")}>
               {item.id === 'release' ? 'LIB. | CANC.' : item.id === 'fw27' ? 'FW27' : item.label}
             </span>
           </button>
