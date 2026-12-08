@@ -7,6 +7,7 @@ import { FilterProvider } from "./context/FilterContext";
 import { DataProvider } from "./context/DataContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { Loader2 } from "lucide-react";
+import { FW27_ATIVA } from "./services/fw27Status";
 
 // Cada tela é carregada só quando é aberta, para o app abrir mais rápido.
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -70,7 +71,8 @@ function AppContent() {
       case "release":
         return <ReleasePage />;
       case "fw27":
-        return <SugestaoFW27Page />;
+        // Programação FW27 encerrada: só o master ainda abre (acompanhamento e histórico).
+        return FW27_ATIVA || userProfile.role === "master" ? <SugestaoFW27Page /> : <DashboardPage />;
       case "sync":
         return <SyncPage />;
       default:

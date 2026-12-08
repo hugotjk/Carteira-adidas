@@ -4,6 +4,7 @@ import { cn } from "../lib/utils";
 import { useAuth } from "../context/AuthContext";
 import { useData } from "../context/DataContext";
 import { formatSourceDate } from "../services/dataService";
+import { FW27_ATIVA } from "../services/fw27Status";
 
 interface SidebarProps {
   activeTab: string;
@@ -29,9 +30,9 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "analysis", label: "Análise", icon: Table },
     { id: "release", label: "Liberar & Cancelar", icon: CheckSquare },
-    { id: "fw27", label: "Sugestão FW27", icon: Sparkles },
+    { id: "fw27", label: FW27_ATIVA ? "Sugestão FW27" : "FW27 (encerrado)", icon: Sparkles },
     { id: "sync", label: "Banco", icon: Database },
-  ];
+  ].filter((it) => it.id !== "fw27" || FW27_ATIVA || userProfile?.role === "master");
 
   return (
     <>
