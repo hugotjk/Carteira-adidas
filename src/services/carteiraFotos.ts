@@ -431,35 +431,80 @@ export function comparar(antes: FotoCarteira, agora: FotoCarteira, op: OpcoesCom
   const usar = (x: Alerta, cand: Alerta) => {
     const lst = livres.get(x.material)!; lst.splice(lst.indexOf(cand), 1);
   };
-  const regras: ((s: Alerta, c: Alerta) => boolean)[] = [
-    (s, c) => c.customer === s.customer && c.pecas === s.pecas,
-    (s, c) => c.customer === s.customer,
-    (s, c) => c.pecas === s.pecas,
+  // Ordem da busca: mesma loja (customer ou nome da loja sem INATIVA/NAOUSAR) → mesmo gestor → qualquer loja.
+  // Dentro de cada nível, primeiro a mesma quantidade.
+  const lojaBase = (x: Alerta) => x.loja.replace(/\s+(INATIVA|NAOUSAR)\s*$/i, "").trim().toUpperCase();
+  const mesmaLoja = (s: Alerta, c: Alerta) => c.customer === s.customer || (!!c.loja && lojaBase(c) === lojaBase(s));
+  const mesmoGestor = (s: Alerta, c: Alerta) => !!c.gestor && c.gestor === s.gestor;
+  type Nivel = "loja" | "gestor" | "outro";
+  const regras: [Nivel, (s: Alerta, c: Alerta) => boolean][] = [
+    ["loja", (s, c) => mesmaLoja(s, c) && c.pecas === s.pecas],
+    ["loja", (s, c) => mesmaLoja(s, c)],
+    ["gestor", (s, c) => mesmoGestor(s, c) && c.pecas === s.pecas],
+    ["gestor", (s, c) => mesmoGestor(s, c)],
+    ["outro", (s, c) => c.pecas === s.pecas],
   ];
-  const parDe = new Map<Alerta, Alerta>();
+  // Uma perda pode ser explicada por mais de uma linha nova (ex.: 20 pç viram 10 + 10) e vice-versa.
+  const restoP = new Map<Alerta, number>(), restoG = new Map<Alerta, number>();
+  const pares = new Map<Alerta, { outro: Alerta; pecas: number; nivel: Nivel }[]>();
   const perdas = [...sumiu, ...caiu];
-  for (const regra of regras) {
+  for (const x of perdas) restoP.set(x, x.pecas);
+  for (const x of apareceu) restoG.set(x, x.pecas);
+  const liga = (s: Alerta, c: Alerta, q: number, nivel: Nivel) => {
+    restoP.set(s, restoP.get(s)! - q); restoG.set(c, restoG.get(c)! - q);
+    (pares.get(s) || pares.set(s, []).get(s)!).push({ outro: c, pecas: q, nivel });
+    (pares.get(c) || pares.set(c, []).get(c)!).push({ outro: s, pecas: q, nivel });
+  };
+  for (const [nivel, regra, exata] of regras.map(([n, r], i) => [n, r, i % 2 === 0 || n === "outro"] as const)) {
     for (const s of perdas) {
-      if (parDe.has(s)) continue;
-      const c = (livres.get(s.material) || []).find((c) => regra(s, c));
-      if (c) { parDe.set(s, c); parDe.set(c, s); usar(s, c); }
+      const cands = (livres.get(s.material) || []).filter((c) => restoG.get(c)! > 0 && regra(s, c));
+      for (const c of cands) {
+        const rp = restoP.get(s)!, rg = restoG.get(c)!;
+        if (rp <= 0) break;
+        if (exata && rg !== rp) continue;
+        liga(s, c, Math.min(rp, rg), nivel);
+      }
     }
   }
+  const MOTIVO: Record<Nivel, string> = { loja: "Trocou de pedido", gestor: "Transferência mesmo gestor", outro: "Transferência outro gestor" };
+  const descreve = (x: Alerta, ps: { outro: Alerta; pecas: number; nivel: Nivel }[], seta: string) => {
+    const partes: string[] = [];
+    for (const nivel of ["loja", "gestor", "outro"] as Nivel[]) {
+      const g = ps.filter((p) => p.nivel === nivel);
+      if (!g.length) continue;
+      if (nivel === "loja") {
+        const outraLoja = g.find((p) => p.outro.loja && x.loja && p.outro.loja !== x.loja);
+        partes.push(`Trocou de pedido ${seta} ${g.map((p) => `${p.outro.pedido} (${p.pecas} pç)`).join(", ")}` +
+          (outraLoja ? ` · ${seta === "→" ? `${x.loja} → ${outraLoja.outro.loja}` : `${outraLoja.outro.loja} → ${x.loja}`}` : ""));
+      } else {
+        partes.push(`Possível transferência ${seta} ${g.map((p) => `${p.outro.loja} (${p.pecas} pç${nivel === "outro" ? `, ${p.outro.gestor || "?"}` : ""})`).join(", ")}` +
+          (nivel === "gestor" ? " · mesmo gestor" : " · outro gestor"));
+      }
+    }
+    return partes.join(" + ");
+  };
   for (const s of perdas) {
-    const c = parDe.get(s);
+    const ps = pares.get(s) || [];
     const ini = s.tipo === "caiu" ? `${s.detalhe} · ` : "";
-    if (!c) {
+    const sobra = restoP.get(s)!;
+    if (!ps.length) {
       s.motivo = s.tipo === "caiu" ? "Sem cancelamento" : "Sem explicação";
       s.detalhe = s.tipo === "caiu" ? `${s.detalhe} · sem cancelamento` : `Sem explicação · ${s.detalhe}`;
       continue;
     }
-    const mesma = c.customer === s.customer;
-    s.motivo = c.motivo = mesma ? "Trocou de pedido" : "Possível transferência";
-    s.par = c.loja;
-    s.detalhe = ini + (mesma ? `Trocou de pedido → ${c.pedido} (${c.pecas} pç)` : `Possível transferência → ${c.loja} (${c.pecas} pç)`);
-    c.par = s.loja;
-    c.detalhe = mesma ? `Trocou de pedido ← ${s.pedido} (${s.pecas} pç)` : `Possível transferência ← ${s.loja} (${s.pecas} pç)`;
+    s.motivo = sobra > 0 ? (s.tipo === "caiu" ? "Sem cancelamento" : "Sem explicação") : MOTIVO[ps[0].nivel];
+    s.par = ps[0].outro.loja;
+    s.detalhe = ini + descreve(s, ps, "→") + (sobra > 0 ? ` · ${sobra} pç sem explicação` : "");
   }
+  for (const c of apareceu) {
+    const ps = pares.get(c) || [];
+    if (!ps.length) continue;
+    const sobra = restoG.get(c)!;
+    c.motivo = sobra > 0 ? "Pedido novo" : MOTIVO[ps[0].nivel];
+    c.par = ps[0].outro.loja;
+    c.detalhe = descreve(c, ps, "←") + (sobra > 0 ? ` · ${sobra} pç de pedido novo` : "");
+  }
+  const parDe = pares;
   for (const c of apareceu) if (!parDe.has(c)) { c.motivo = "Pedido novo"; c.detalhe = `Pedido novo · ${c.detalhe}`; }
   out.push(...sumiu, ...caiu, ...apareceu);
 
