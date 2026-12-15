@@ -7,7 +7,7 @@ import { cn, formatCurrency, formatNumber } from "../lib/utils";
 import { salvarArquivo } from "../lib/salvarArquivo";
 import {
   Alerta, FotoCarteira, FotoResumo, TIPOS, TipoAlerta,
-  apagarFoto, carregarFoto, comparar, descompactar, listarFotos, lojasPorCustomer, montarFoto, salvarFoto,
+  apagarFoto, carregarFoto, marcarIgnorada, comparar, descompactar, listarFotos, lojasPorCustomer, montarFoto, salvarFoto,
 } from "../services/carteiraFotos";
 
 const ATUAL = "__atual__";
@@ -65,7 +65,8 @@ const AcompanhamentoPage: React.FC = () => {
   React.useEffect(() => {
     if (!fotos || idA) return;
     const dataB = idB === ATUAL ? atual?.data || "9999" : idB;
-    const ant = fotos.find((f) => f.data < dataB);
+    // pula as semanas marcadas "com problema"
+    const ant = fotos.find((f) => f.data < dataB && !f.ignorada);
     if (ant) setIdA(ant.id);
   }, [fotos, idA, idB, atual]);
 
@@ -184,6 +185,14 @@ const AcompanhamentoPage: React.FC = () => {
     setOcupado(null);
   };
 
+  const alternarIgnorada = async (f: FotoResumo) => {
+    try {
+      await marcarIgnorada(f.id, !f.ignorada);
+      if (!f.ignorada && idA === f.id) setIdA("");
+      await recarregar();
+    } catch (e: any) { setErro(`Não foi possível marcar: ${e?.message || e}`); }
+  };
+
   const apagar = async (f: FotoResumo) => {
     if (!window.confirm(`Apagar a foto de ${dataBR(f.data)}? Não dá para desfazer.`)) return;
     setOcupado("Apagando…");
@@ -216,13 +225,13 @@ const AcompanhamentoPage: React.FC = () => {
         <label className="space-y-1"><div className="text-[10px] font-bold text-gray-500 uppercase">Semana anterior</div>
           <select className={sel} value={idA} onChange={(e) => setIdA(e.target.value)}>
             <option value="">—</option>
-            {fotos?.map((f) => <option key={f.id} value={f.id}>{dataBR(f.data)}</option>)}
+            {fotos?.map((f) => <option key={f.id} value={f.id}>{dataBR(f.data)}{f.ignorada ? " (com problema)" : ""}</option>)}
           </select>
         </label>
         <label className="space-y-1"><div className="text-[10px] font-bold text-gray-500 uppercase">Comparar com</div>
           <select className={sel} value={idB} onChange={(e) => setIdB(e.target.value)}>
             <option value={ATUAL}>Carteira atual {atual ? `(${dataBR(atual.data)})` : ""}</option>
-            {fotos?.map((f) => <option key={f.id} value={f.id}>{dataBR(f.data)}</option>)}
+            {fotos?.map((f) => <option key={f.id} value={f.id}>{dataBR(f.data)}{f.ignorada ? " (com problema)" : ""}</option>)}
           </select>
         </label>
         <label className="space-y-1"><div className="text-[10px] font-bold text-gray-500 uppercase">Recebimento a partir de</div>
@@ -346,7 +355,7 @@ const AcompanhamentoPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2 justify-between">
             <div>
               <div className="font-black text-sm">Fotos salvas</div>
-              <div className="text-[11px] text-gray-500">Uma por Data de Atualização da carteira. Só o master grava, importa e apaga.</div>
+              <div className="text-[11px] text-gray-500">Uma por Data de Atualização da carteira. Só o master grava, importa e apaga. Marque "Semana com problema" quando a carteira vier com erro: a comparação padrão passa a usar a semana anterior a ela.</div>
             </div>
             <div className="flex gap-2">
               <button onClick={recarregar} className="h-9 px-3 rounded-xl border border-gray-200 text-xs font-bold flex items-center gap-1"><RefreshCw size={13} /></button>
@@ -360,7 +369,7 @@ const AcompanhamentoPage: React.FC = () => {
             </div>
           </div>
           <table className="w-full text-xs">
-            <thead className="text-[10px] uppercase text-gray-500"><tr><th className="text-left py-1">Carteira de</th><th className="text-left">Origem</th><th className="text-right">Linhas</th><th className="text-left pl-4">Gravada em</th><th></th></tr></thead>
+            <thead className="text-[10px] uppercase text-gray-500"><tr><th className="text-left py-1">Carteira de</th><th className="text-left">Origem</th><th className="text-right">Linhas</th><th className="text-left pl-4">Gravada em</th><th className="text-left">Semana com problema</th><th></th></tr></thead>
             <tbody>
               {fotos?.map((f) => (
                 <tr key={f.id} className="border-t border-gray-50">
@@ -368,6 +377,12 @@ const AcompanhamentoPage: React.FC = () => {
                   <td>{f.origem === "app" ? "app" : "importada"}</td>
                   <td className="text-right">{formatNumber(f.linhas)}</td>
                   <td className="pl-4 text-gray-500">{f.criadoEm ? new Date(f.criadoEm).toLocaleString("pt-BR") : ""} · {f.criadoPor}</td>
+                  <td>
+                    <label className="flex items-center gap-1.5 cursor-pointer" title="Marcada: a comparação padrão pula esta semana e usa a anterior">
+                      <input type="checkbox" checked={!!f.ignorada} onChange={() => alternarIgnorada(f)} />
+                      <span className={f.ignorada ? "text-red-600 font-bold" : "text-gray-400"}>{f.ignorada ? "pular" : "ok"}</span>
+                    </label>
+                  </td>
                   <td className="text-right"><button onClick={() => apagar(f)} className="p-1 text-gray-400 hover:text-red-600" title="Apagar"><Trash2 size={13} /></button></td>
                 </tr>
               ))}

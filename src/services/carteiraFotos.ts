@@ -56,6 +56,8 @@ export interface FotoResumo {
   partes: number;
   criadoEm: string;
   criadoPor: string;
+  /** Semana com problema na carteira: não entra como "semana anterior" padrão. */
+  ignorada?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -245,6 +247,11 @@ export async function salvarFoto(foto: FotoCarteira, quem: string): Promise<Foto
   await setDoc(doc(db, COLECAO, id), resumo);
   cacheFotos.set(id, foto);
   return { id, ...resumo };
+}
+
+/** Marca/desmarca a semana como "com problema" (a comparação padrão pula essa foto). */
+export async function marcarIgnorada(id: string, ignorada: boolean) {
+  await setDoc(doc(db, COLECAO, id), { ignorada }, { merge: true });
 }
 
 export async function apagarFoto(id: string, partes: number) {
