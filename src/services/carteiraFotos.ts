@@ -44,6 +44,8 @@ export interface FotoCarteira {
   gestores: string[];
   sts: string[];
   refs: string[];
+  /** SubGrupo de cada material (mesma posição de mats); fotos antigas podem não ter */
+  subgrupos?: string[];
   linhas: LinhaFoto[];
 }
 
@@ -117,6 +119,7 @@ export function montarFoto(orders: Order[], dataSourceDate: string, origem: "app
   const d = parseSheetDate(dataSourceDate);
   const mats = new Dic(), custs = new Dic(), lojas = new Dic(), gestores = new Dic(), sts = new Dic(), refs = new Dic();
   const descs: string[] = [];
+  const subgrupos: string[] = [];
   const custNomes: string[] = [];
   type Acc = { l: LinhaFoto; stAberto: Set<string> };
   const porChave = new Map<string, Acc>();
@@ -137,6 +140,7 @@ export function montarFoto(orders: Order[], dataSourceDate: string, origem: "app
     if (!acc) {
       const mi = mats.pega(material);
       if (descs[mi] === undefined) descs[mi] = o.materialDescription || "";
+      if (!subgrupos[mi] && o.subGrupo) subgrupos[mi] = o.subGrupo;
       const cust = inteiro(o.customer || f(["Customer"]));
       const ci = custs.pega(cust);
       if (ci >= 0 && custNomes[ci] === undefined) custNomes[ci] = f(["Ship to Name", "Nome do Customer"]);
@@ -183,6 +187,7 @@ export function montarFoto(orders: Order[], dataSourceDate: string, origem: "app
     mats: mats.lista, descs: mats.lista.map((_, i) => descs[i] || ""),
     custs: custs.lista, custNomes: custs.lista.map((_, i) => custNomes[i] || ""),
     lojas: lojas.lista, gestores: gestores.lista, sts: sts.lista, refs: refs.lista,
+    subgrupos: mats.lista.map((_, i) => subgrupos[i] || ""),
     linhas,
   };
 }
@@ -298,7 +303,10 @@ export const TIPOS: { id: TipoAlerta; nome: string; ajuda: string; grave: boolea
 
 export interface Alerta {
   tipo: TipoAlerta;
+  /** O que mudou, para filtrar (ex.: "Sem explicação", "Trocou de pedido") */
+  motivo: string;
   detalhe: string;
+  subgrupo: string;
   pedido: string;
   item: string;
   material: string;
@@ -320,7 +328,7 @@ export interface Alerta {
 }
 
 interface Lin {
-  chave: string; pedido: string; item: string; material: string; descricao: string;
+  chave: string; pedido: string; item: string; material: string; descricao: string; subgrupo: string;
   customer: string; custNome: string; loja: string; gestor: string; mes: string;
   aberto: number; faturado: number; cancelado: number; status: string; rdd: string; chegada: string;
   bloqueio: string; valor: number; ref: string;
@@ -332,7 +340,7 @@ function linhasDe(f: FotoCarteira): Map<string, Lin> {
     const material = f.mats[l[2]] || "";
     const chave = `${l[0]}|${l[1]}|${material}`;
     m.set(chave, {
-      chave, pedido: l[0], item: l[1], material, descricao: f.descs[l[2]] || "",
+      chave, pedido: l[0], item: l[1], material, descricao: f.descs[l[2]] || "", subgrupo: f.subgrupos?.[l[2]] || "",
       customer: f.custs[l[3]] || "", custNome: f.custNomes[l[3]] || "",
       loja: f.lojas[l[4]] || "", gestor: f.gestores[l[5]] || "", mes: l[6],
       aberto: l[7], faturado: l[8], cancelado: l[9], status: f.sts[l[10]] || "",
@@ -346,16 +354,18 @@ const fmtMes = (m: string) => (m ? `${m.slice(5, 7)}/${m.slice(2, 4)}` : "");
 const dias = (a: string, b: string) => Math.round((new Date(b).getTime() - new Date(a).getTime()) / 86400000);
 
 export interface OpcoesComparacao {
-  /** só linhas com Mês Receb. a partir deste mês (AAAA-MM); vazio = tudo */
-  aPartirDe: string;
+  /** só linhas com Mês Receb. (antes ou agora) nestes meses (AAAA-MM); vazio = todos */
+  meses: string[];
+  /** SubGrupo por material, da carteira atual (para fotos sem subgrupo) */
+  subgrupoPorMaterial?: Map<string, string>;
   /** loja/gestor por customer da carteira atual, para fotos importadas sem loja */
   lojaPorCustomer?: Map<string, { loja: string; gestor: string }>;
 }
 
 export function comparar(antes: FotoCarteira, agora: FotoCarteira, op: OpcoesComparacao): Alerta[] {
   const A = linhasDe(antes), B = linhasDe(agora);
-  const desde = op.aPartirDe || "";
-  const noEscopo = (a?: Lin, b?: Lin) => !desde || (a && a.mes >= desde) || (b && b.mes >= desde);
+  const meses = new Set(op.meses || []);
+  const noEscopo = (a?: Lin, b?: Lin) => meses.size === 0 || (!!a && meses.has(a.mes)) || (!!b && meses.has(b.mes));
   const unit = (l: Lin) => { const t = l.aberto + l.faturado + l.cancelado; return t ? l.valor / t : 0; };
 
   const lojaDe = (l: Lin) => {
@@ -364,12 +374,13 @@ export function comparar(antes: FotoCarteira, agora: FotoCarteira, op: OpcoesCom
     return x || { loja: l.custNome || l.customer, gestor: "" };
   };
   // loja/gestor da linha: a versão mais nova que tiver
-  const base = (tipo: TipoAlerta, a: Lin | undefined, b: Lin | undefined, pecas: number, detalhe: string): Alerta => {
+  const base = (tipo: TipoAlerta, a: Lin | undefined, b: Lin | undefined, pecas: number, detalhe: string, motivo = ""): Alerta => {
     const l = (b || a)!;
     const lb = b ? lojaDe(b) : null; const la = a ? lojaDe(a) : null;
     const lg = lb && lb.gestor ? lb : la && la.gestor ? la : (lb || la)!;
     return {
-      tipo, detalhe, pedido: l.pedido, item: l.item, material: l.material, descricao: l.descricao || a?.descricao || "",
+      tipo, motivo, detalhe, pedido: l.pedido, item: l.item, material: l.material, descricao: l.descricao || a?.descricao || "",
+      subgrupo: l.subgrupo || a?.subgrupo || op.subgrupoPorMaterial?.get(l.material) || "",
       loja: lg.loja, gestor: lg.gestor, customer: l.customer,
       mesAntes: a?.mes || "", mesAgora: b?.mes || "", statusAntes: a?.status || "", statusAgora: b?.status || "",
       qtdAntes: a ? a.aberto + a.faturado + a.cancelado : 0, qtdAgora: b ? b.aberto + b.faturado + b.cancelado : 0,
@@ -390,24 +401,24 @@ export function comparar(antes: FotoCarteira, agora: FotoCarteira, op: OpcoesCom
     const ta = a.aberto + a.faturado + a.cancelado, tb = b.aberto + b.faturado + b.cancelado;
     if (tb < ta) caiu.push(base("caiu", a, b, ta - tb, `${ta} → ${tb} pç`));
     if (tb > ta) out.push(base("subiu", a, b, tb - ta, `${ta} → ${tb} pç`));
-    if (b.cancelado > a.cancelado) out.push(base("cancelado", a, b, b.cancelado - a.cancelado, `${b.cancelado - a.cancelado} pç canceladas`));
-    if (b.faturado > a.faturado) out.push(base("faturado", a, b, b.faturado - a.faturado, `${b.faturado - a.faturado} pç faturadas`));
+    if (b.cancelado > a.cancelado) out.push(base("cancelado", a, b, b.cancelado - a.cancelado, `${b.cancelado - a.cancelado} pç canceladas`, a.aberto > 0 ? "Estava em aberto" : "Outro"));
+    if (b.faturado > a.faturado) out.push(base("faturado", a, b, b.faturado - a.faturado, `${b.faturado - a.faturado} pç faturadas`, "Linha existente"));
     if (b.aberto > 0 && a.mes && b.mes && b.mes !== a.mes) {
-      out.push(base(b.mes > a.mes ? "adiou" : "antecipou", a, b, b.aberto, `${fmtMes(a.mes)} → ${fmtMes(b.mes)}`));
+      out.push(base(b.mes > a.mes ? "adiou" : "antecipou", a, b, b.aberto, `${fmtMes(a.mes)} → ${fmtMes(b.mes)}`, `${fmtMes(a.mes)} → ${fmtMes(b.mes)}`));
     }
     if (b.aberto > 0 && a.chegada && b.chegada && dias(a.chegada, b.chegada) > 7) {
-      out.push(base("chegada", a, b, b.aberto, `${a.chegada.split("-").reverse().join("/")} → ${b.chegada.split("-").reverse().join("/")} (+${dias(a.chegada, b.chegada)} dias)`));
+      out.push(base("chegada", a, b, b.aberto, `${a.chegada.split("-").reverse().join("/")} → ${b.chegada.split("-").reverse().join("/")} (+${dias(a.chegada, b.chegada)} dias)`, dias(a.chegada, b.chegada) > 30 ? "Mais de 30 dias" : "8 a 30 dias"));
     }
     const novoBloq = (s: string) => s.replace(/M/g, "");
     if (b.aberto > 0 && /dispon|liberad/i.test(b.status) && novoBloq(b.bloqueio) && !novoBloq(a.bloqueio)) {
-      out.push(base("bloqueio", a, b, b.aberto, b.bloqueio.includes("V") ? "bloqueio de vendas" : "bloqueio de crédito"));
+      out.push(base("bloqueio", a, b, b.aberto, b.bloqueio.includes("V") ? "bloqueio de vendas" : "bloqueio de crédito", b.bloqueio.includes("V") ? "Vendas" : "Crédito"));
     }
   }
   for (const [k, b] of B) {
     if (A.has(k) || !noEscopo(undefined, b)) continue;
     const t = b.aberto + b.faturado + b.cancelado;
     if (t > 0) apareceu.push(base("apareceu", undefined, b, t, `${t} pç (${b.status || (b.faturado ? "Faturado" : "Cancelado")})`));
-    if (b.faturado > 0) out.push(base("faturado", undefined, b, b.faturado, `${b.faturado} pç faturadas (linha nova)`));
+    if (b.faturado > 0) out.push(base("faturado", undefined, b, b.faturado, `${b.faturado} pç faturadas (linha nova)`, "Linha nova"));
   }
 
   // Sumiu (ou quantidade caiu) x apareceu: mesmo material na mesma loja = trocou de pedido;
@@ -420,43 +431,107 @@ export function comparar(antes: FotoCarteira, agora: FotoCarteira, op: OpcoesCom
   const usar = (x: Alerta, cand: Alerta) => {
     const lst = livres.get(x.material)!; lst.splice(lst.indexOf(cand), 1);
   };
-  const regras: ((s: Alerta, c: Alerta) => boolean)[] = [
-    (s, c) => c.customer === s.customer && c.pecas === s.pecas,
-    (s, c) => c.customer === s.customer,
-    (s, c) => c.pecas === s.pecas,
+  // Ordem da busca: mesma loja (customer ou nome da loja sem INATIVA/NAOUSAR) → mesmo gestor → qualquer loja.
+  // Dentro de cada nível, primeiro a mesma quantidade.
+  const lojaBase = (x: Alerta) => x.loja.replace(/\s+(INATIVA|NAOUSAR)\s*$/i, "").trim().toUpperCase();
+  const mesmaLoja = (s: Alerta, c: Alerta) => c.customer === s.customer || (!!c.loja && lojaBase(c) === lojaBase(s));
+  const mesmoGestor = (s: Alerta, c: Alerta) => !!c.gestor && c.gestor === s.gestor;
+  type Nivel = "loja" | "gestor" | "outro";
+  const regras: [Nivel, (s: Alerta, c: Alerta) => boolean][] = [
+    ["loja", (s, c) => mesmaLoja(s, c) && c.pecas === s.pecas],
+    ["loja", (s, c) => mesmaLoja(s, c)],
+    ["gestor", (s, c) => mesmoGestor(s, c) && c.pecas === s.pecas],
+    ["gestor", (s, c) => mesmoGestor(s, c)],
+    ["outro", (s, c) => c.pecas === s.pecas],
   ];
-  const parDe = new Map<Alerta, Alerta>();
+  // Uma perda pode ser explicada por mais de uma linha nova (ex.: 20 pç viram 10 + 10) e vice-versa.
+  const restoP = new Map<Alerta, number>(), restoG = new Map<Alerta, number>();
+  const pares = new Map<Alerta, { outro: Alerta; pecas: number; nivel: Nivel }[]>();
   const perdas = [...sumiu, ...caiu];
-  for (const regra of regras) {
+  for (const x of perdas) restoP.set(x, x.pecas);
+  for (const x of apareceu) restoG.set(x, x.pecas);
+  const liga = (s: Alerta, c: Alerta, q: number, nivel: Nivel) => {
+    restoP.set(s, restoP.get(s)! - q); restoG.set(c, restoG.get(c)! - q);
+    (pares.get(s) || pares.set(s, []).get(s)!).push({ outro: c, pecas: q, nivel });
+    (pares.get(c) || pares.set(c, []).get(c)!).push({ outro: s, pecas: q, nivel });
+  };
+  for (const [nivel, regra, exata] of regras.map(([n, r], i) => [n, r, i % 2 === 0 || n === "outro"] as const)) {
     for (const s of perdas) {
-      if (parDe.has(s)) continue;
-      const c = (livres.get(s.material) || []).find((c) => regra(s, c));
-      if (c) { parDe.set(s, c); parDe.set(c, s); usar(s, c); }
+      const cands = (livres.get(s.material) || []).filter((c) => restoG.get(c)! > 0 && regra(s, c));
+      for (const c of cands) {
+        const rp = restoP.get(s)!, rg = restoG.get(c)!;
+        if (rp <= 0) break;
+        if (exata && rg !== rp) continue;
+        liga(s, c, Math.min(rp, rg), nivel);
+      }
     }
   }
+  const MOTIVO: Record<Nivel, string> = { loja: "Trocou de pedido", gestor: "Transferência mesmo gestor", outro: "Transferência outro gestor" };
+  const descreve = (x: Alerta, ps: { outro: Alerta; pecas: number; nivel: Nivel }[], seta: string) => {
+    const partes: string[] = [];
+    for (const nivel of ["loja", "gestor", "outro"] as Nivel[]) {
+      const g = ps.filter((p) => p.nivel === nivel);
+      if (!g.length) continue;
+      if (nivel === "loja") {
+        const outraLoja = g.find((p) => p.outro.loja && x.loja && p.outro.loja !== x.loja);
+        partes.push(`Trocou de pedido ${seta} ${g.map((p) => `${p.outro.pedido} (${p.pecas} pç)`).join(", ")}` +
+          (outraLoja ? ` · ${seta === "→" ? `${x.loja} → ${outraLoja.outro.loja}` : `${outraLoja.outro.loja} → ${x.loja}`}` : ""));
+      } else {
+        partes.push(`Possível transferência ${seta} ${g.map((p) => `${p.outro.loja} (${p.pecas} pç${nivel === "outro" ? `, ${p.outro.gestor || "?"}` : ""})`).join(", ")}` +
+          (nivel === "gestor" ? " · mesmo gestor" : " · outro gestor"));
+      }
+    }
+    return partes.join(" + ");
+  };
   for (const s of perdas) {
-    const c = parDe.get(s);
+    const ps = pares.get(s) || [];
     const ini = s.tipo === "caiu" ? `${s.detalhe} · ` : "";
-    if (!c) { s.detalhe = s.tipo === "caiu" ? `${s.detalhe} · sem cancelamento` : `Sem explicação · ${s.detalhe}`; continue; }
-    const mesma = c.customer === s.customer;
-    s.par = c.loja;
-    s.detalhe = ini + (mesma ? `Trocou de pedido → ${c.pedido} (${c.pecas} pç)` : `Possível transferência → ${c.loja} (${c.pecas} pç)`);
-    c.par = s.loja;
-    c.detalhe = mesma ? `Trocou de pedido ← ${s.pedido} (${s.pecas} pç)` : `Possível transferência ← ${s.loja} (${s.pecas} pç)`;
+    const sobra = restoP.get(s)!;
+    if (!ps.length) {
+      s.motivo = s.tipo === "caiu" ? "Sem cancelamento" : "Sem explicação";
+      s.detalhe = s.tipo === "caiu" ? `${s.detalhe} · sem cancelamento` : `Sem explicação · ${s.detalhe}`;
+      continue;
+    }
+    s.motivo = sobra > 0 ? (s.tipo === "caiu" ? "Sem cancelamento" : "Sem explicação") : MOTIVO[ps[0].nivel];
+    s.par = ps[0].outro.loja;
+    s.detalhe = ini + descreve(s, ps, "→") + (sobra > 0 ? ` · ${sobra} pç sem explicação` : "");
   }
-  for (const c of apareceu) if (!parDe.has(c)) c.detalhe = `Pedido novo · ${c.detalhe}`;
+  for (const c of apareceu) {
+    const ps = pares.get(c) || [];
+    if (!ps.length) continue;
+    const sobra = restoG.get(c)!;
+    c.motivo = sobra > 0 ? "Pedido novo" : MOTIVO[ps[0].nivel];
+    c.par = ps[0].outro.loja;
+    c.detalhe = descreve(c, ps, "←") + (sobra > 0 ? ` · ${sobra} pç de pedido novo` : "");
+  }
+  const parDe = pares;
+  for (const c of apareceu) if (!parDe.has(c)) { c.motivo = "Pedido novo"; c.detalhe = `Pedido novo · ${c.detalhe}`; }
   out.push(...sumiu, ...caiu, ...apareceu);
 
   // Estado na carteira mais nova
   const hoje = agora.data.slice(0, 7);
   for (const b of B.values()) {
     if (b.aberto <= 0 || !noEscopo(undefined, b)) continue;
-    if (b.mes && b.mes < hoje) out.push(base("atrasado", A.get(b.chave), b, b.aberto, `receb. ${fmtMes(b.mes)} · ${b.status}`));
+    if (b.mes && b.mes < hoje) out.push(base("atrasado", A.get(b.chave), b, b.aberto, `receb. ${fmtMes(b.mes)} · ${b.status}`, b.status));
     if (/dispon|liberad/i.test(b.status) && /[CS]/.test(b.bloqueio.replace(/M|V/g, "")) ) {
-      out.push(base("travado", A.get(b.chave), b, b.aberto, `${b.status} · crédito bloqueado`));
+      out.push(base("travado", A.get(b.chave), b, b.aberto, `${b.status} · crédito bloqueado`, b.status));
     }
   }
   return out;
+}
+
+/** Material → SubGrupo a partir da carteira atual do app. */
+export function subgruposPorMaterial(orders: Order[]): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const o of orders) if (o.material && o.subGrupo && !m.has(o.material)) m.set(o.material, o.subGrupo);
+  return m;
+}
+
+/** Meses de recebimento (AAAA-MM) que aparecem nas fotos. */
+export function mesesDasFotos(...fotos: (FotoCarteira | null)[]): string[] {
+  const s = new Set<string>();
+  for (const f of fotos) if (f) for (const l of f.linhas) if (l[6]) s.add(l[6]);
+  return Array.from(s).sort();
 }
 
 /** Customer → loja/gestor a partir da carteira atual do app. */
