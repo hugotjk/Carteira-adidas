@@ -71,6 +71,16 @@ service cloud.firestore {
       );
     }
 
+    // Acompanhamento da carteira: fotos semanais (resumo + partes compactadas). Admin e master leem; só o master grava.
+    match /carteiraFotos/{fotoId} {
+      allow read: if isAdmin();
+      allow write: if isMaster();
+      match /partes/{parteId} {
+        allow read: if isAdmin();
+        allow write: if isMaster();
+      }
+    }
+
     // Sugestão FW27: um pedido por login (liberada para todos em 30/10/2026). Cada um lê e grava o seu; o master todos.
     // Admin também lê (aba Acompanhamento; a tela mostra só as lojas do acesso dele).
     match /fw27Pedidos/{userId} {
