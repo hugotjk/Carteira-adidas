@@ -10,7 +10,7 @@ import pandas as pd
 COLS = ['Pedido', 'Item', 'Material', 'Material Description', 'Customer', 'Ship to Name', 'Nome do Customer',
         'Loja', 'Gestor', 'Mês Receb do Material', 'Status', 'Qtde Confirmada', 'Valor NF', 'Data de Programação',
         'Data de Cheg do Material', 'Bloqueio por Crédito', 'Bloqueio de Material', 'Bloqueio por Vendas',
-        'Referência do Pedido', 'Data de Faturamento', 'Data de Atualização']
+        'Referência do Pedido', 'Data de Faturamento', 'Data de Atualização', 'SubGrupo']
 
 
 def txt(v):
@@ -67,7 +67,7 @@ def foto(path):
     d = d.fillna('')
     atual = d['Data de Atualização'].iloc[0]
     mats, custs, lojas, gestores, sts, refs = Dic(), Dic(), Dic(), Dic(), Dic(), Dic()
-    descs, cnomes, acc = {}, {}, {}
+    descs, cnomes, acc, subg = {}, {}, {}, {}
     for r in d.itertuples(index=False):
         r = dict(zip(d.columns, r))
         material = txt(r['Material'])
@@ -80,6 +80,8 @@ def foto(path):
         if k not in acc:
             mi = mats.pega(material)
             descs.setdefault(mi, txt(r['Material Description']))
+            if txt(r['SubGrupo']) and not subg.get(mi):
+                subg[mi] = txt(r['SubGrupo'])
             ci = custs.pega(txt(r['Customer']))
             if ci >= 0:
                 cnomes.setdefault(ci, txt(r['Ship to Name']) or txt(r['Nome do Customer']))
@@ -118,7 +120,7 @@ def foto(path):
     f = {'v': 1, 'data': data(atual), 'atualizacao': txt(atual), 'origem': 'importado',
          'mats': mats.lista, 'descs': [descs.get(i, '') for i in range(len(mats.lista))],
          'custs': custs.lista, 'custNomes': [cnomes.get(i, '') for i in range(len(custs.lista))],
-         'lojas': lojas.lista, 'gestores': gestores.lista, 'sts': sts.lista, 'refs': refs.lista, 'linhas': linhas}
+         'lojas': lojas.lista, 'gestores': gestores.lista, 'sts': sts.lista, 'refs': refs.lista, 'subgrupos': [subg.get(i, '') for i in range(len(mats.lista))], 'linhas': linhas}
     out = os.path.join(os.path.dirname(os.path.abspath(path)), f"foto-carteira-{f['data']}.json.gz")
     with open(out, 'wb') as fh:
         fh.write(gzip.compress(json.dumps(f, ensure_ascii=False, separators=(',', ':')).encode(), 9))

@@ -1,6 +1,6 @@
 import React from "react";
 import * as XLSX from "xlsx-js-style";
-import { Loader2, Download, Upload, Camera, Trash2, AlertTriangle, Search, RefreshCw } from "lucide-react";
+import { Loader2, Download, Upload, Camera, Trash2, AlertTriangle, Search, RefreshCw, ChevronDown, Check } from "lucide-react";
 import { useData } from "../context/DataContext";
 import { useAuth } from "../context/AuthContext";
 import { cn, formatCurrency, formatNumber } from "../lib/utils";
@@ -8,20 +8,70 @@ import { salvarArquivo } from "../lib/salvarArquivo";
 import {
   Alerta, FotoCarteira, FotoResumo, TIPOS, TipoAlerta,
   apagarFoto, carregarFoto, marcarIgnorada, comparar, descompactar, listarFotos, lojasPorCustomer, montarFoto, salvarFoto,
+  mesesDasFotos, subgruposPorMaterial,
 } from "../services/carteiraFotos";
 
 const ATUAL = "__atual__";
-const MESES = (() => {
-  const out: string[] = [];
-  for (let y = 2026; y <= 2027; y++) for (let m = 1; m <= 12; m++) out.push(`${y}-${String(m).padStart(2, "0")}`);
-  return out.filter((m) => m >= "2026-06");
-})();
 const nomeMes = (m: string) => {
   const n = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   return `${n[+m.slice(5, 7) - 1]}/${m.slice(2, 4)}`;
 };
 const dataBR = (d: string) => (d ? d.slice(0, 10).split("-").reverse().join("/") : "");
 const POR_PAGINA = 200;
+
+type Opcao = { valor: string; rotulo: string; pecas: number };
+
+/** Lista com caixas de marcar. Nada marcado = todos. Opções na ordem recebida (maior quantidade primeiro). */
+const MultiFiltro: React.FC<{
+  titulo: string; opcoes: Opcao[]; marcados: string[]; onChange: (v: string[]) => void; largura?: string;
+  atalhos?: { rotulo: string; valores: string[] }[];
+}> = ({ titulo, opcoes, marcados, onChange, largura, atalhos }) => {
+  const [aberto, setAberto] = React.useState(false);
+  const [q, setQ] = React.useState("");
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!aberto) return;
+    const fora = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setAberto(false); };
+    document.addEventListener("mousedown", fora);
+    return () => document.removeEventListener("mousedown", fora);
+  }, [aberto]);
+  const sel = new Set(marcados);
+  const vis = opcoes.filter((o) => !q || o.rotulo.toLowerCase().includes(q.toLowerCase()));
+  const texto = marcados.length === 0 ? "Todos" : marcados.length === 1 ? (opcoes.find((o) => o.valor === marcados[0])?.rotulo || marcados[0]) : `${marcados.length} selecionados`;
+  const alterna = (v: string) => onChange(sel.has(v) ? marcados.filter((x) => x !== v) : [...marcados, v]);
+  return (
+    <div className="space-y-1 relative" ref={ref}>
+      <div className="text-[10px] font-bold text-gray-500 uppercase">{titulo}</div>
+      <button onClick={() => setAberto(!aberto)}
+        className={cn("h-9 rounded-xl border bg-white px-3 text-xs font-bold flex items-center gap-2 justify-between", largura || "min-w-[120px] max-w-[220px]",
+          marcados.length ? "border-black" : "border-gray-200")}>
+        <span className="truncate">{texto}</span><ChevronDown size={13} className="shrink-0" />
+      </button>
+      {aberto && (
+        <div className="absolute z-30 mt-1 w-72 bg-white rounded-xl border border-gray-200 shadow-xl p-2 space-y-1">
+          {opcoes.length > 8 && <input autoFocus className="w-full h-8 rounded-lg border border-gray-200 px-2 text-xs" placeholder="Buscar…" value={q} onChange={(e) => setQ(e.target.value)} />}
+          <div className="flex flex-wrap gap-1">
+            <button onClick={() => onChange([])} className="text-[10px] font-bold px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200">Todos</button>
+            {atalhos?.map((a) => <button key={a.rotulo} onClick={() => onChange(a.valores)} className="text-[10px] font-bold px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200">{a.rotulo}</button>)}
+          </div>
+          <div className="max-h-72 overflow-auto">
+            {vis.map((o) => (
+              <label key={o.valor} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-gray-50 cursor-pointer text-xs">
+                <span className={cn("w-4 h-4 rounded border flex items-center justify-center shrink-0", sel.has(o.valor) ? "bg-black border-black text-white" : "border-gray-300")}>
+                  {sel.has(o.valor) && <Check size={11} />}
+                </span>
+                <input type="checkbox" className="hidden" checked={sel.has(o.valor)} onChange={() => alterna(o.valor)} />
+                <span className="flex-1 truncate">{o.rotulo}</span>
+                <span className="text-[10px] text-gray-400 whitespace-nowrap">{o.pecas ? `${formatNumber(o.pecas)} pç` : ""}</span>
+              </label>
+            ))}
+            {!vis.length && <div className="text-xs text-gray-400 p-2">Nada aqui.</div>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const AcompanhamentoPage: React.FC = () => {
   const { rawOrders, dataSourceDate, loading } = useData();
@@ -33,10 +83,12 @@ const AcompanhamentoPage: React.FC = () => {
   const [aviso, setAviso] = React.useState<string | null>(null);
   const [idA, setIdA] = React.useState<string>("");
   const [idB, setIdB] = React.useState<string>(ATUAL);
-  const [desde, setDesde] = React.useState("2026-12");
+  const [meses, setMeses] = React.useState<string[] | null>(null);
   const [tipo, setTipo] = React.useState<TipoAlerta>("sumiu");
-  const [gestor, setGestor] = React.useState("");
-  const [loja, setLoja] = React.useState("");
+  const [gestores, setGestores] = React.useState<string[]>([]);
+  const [lojasSel, setLojasSel] = React.useState<string[]>([]);
+  const [subgrupos, setSubgrupos] = React.useState<string[]>([]);
+  const [motivos, setMotivos] = React.useState<string[]>([]);
   const [busca, setBusca] = React.useState("");
   const [mostrar, setMostrar] = React.useState(POR_PAGINA);
   const [ocupado, setOcupado] = React.useState<string | null>(null);
@@ -49,6 +101,11 @@ const AcompanhamentoPage: React.FC = () => {
     [rawOrders, dataSourceDate],
   );
   const mapaLojas = React.useMemo(() => lojasPorCustomer(rawOrders), [rawOrders]);
+  const mapaSub = React.useMemo(() => subgruposPorMaterial(rawOrders), [rawOrders]);
+  const mesesDisp = React.useMemo(() => mesesDasFotos(fotoA, fotoB), [fotoA, fotoB]);
+  const desdeDez = React.useMemo(() => mesesDisp.filter((m) => m >= "2026-12"), [mesesDisp]);
+  // padrão: recebimento a partir de dez/26
+  const mesesSel = meses ?? desdeDez;
 
   const recarregar = React.useCallback(async () => {
     try {
@@ -90,15 +147,42 @@ const AcompanhamentoPage: React.FC = () => {
 
   const alertas = React.useMemo<Alerta[]>(() => {
     if (!fotoA || !fotoB) return [];
-    return comparar(fotoA, fotoB, { aPartirDe: desde, lojaPorCustomer: mapaLojas });
-  }, [fotoA, fotoB, desde, mapaLojas]);
+    return comparar(fotoA, fotoB, { meses: mesesSel, lojaPorCustomer: mapaLojas, subgrupoPorMaterial: mapaSub });
+  }, [fotoA, fotoB, mesesSel, mapaLojas, mapaSub]);
 
-  const filtrados = React.useMemo(() => {
+  // filtros: cada um conta peças com os outros filtros aplicados (opções do maior para o menor)
+  type Dim = "gestor" | "loja" | "subgrupo" | "motivo";
+  const valorDe = (a: Alerta, d: Dim) => (d === "gestor" ? a.gestor : d === "loja" ? a.loja : d === "subgrupo" ? a.subgrupo : a.motivo) || "";
+  const marc: Record<Dim, string[]> = { gestor: gestores, loja: lojasSel, subgrupo: subgrupos, motivo: motivos };
+  const passa = (a: Alerta, menos?: Dim) => {
+    for (const d of ["gestor", "loja", "subgrupo", "motivo"] as Dim[]) {
+      if (d === menos || d === "motivo" && a.tipo !== tipo) continue;
+      const m = marc[d];
+      if (m.length && !m.includes(valorDe(a, d))) return false;
+    }
+    return true;
+  };
+  const textoOk = React.useCallback((a: Alerta) => {
     const b = busca.trim().toLowerCase();
-    return alertas.filter((a) =>
-      (!gestor || a.gestor === gestor) && (!loja || a.loja === loja) &&
-      (!b || `${a.material} ${a.descricao} ${a.pedido} ${a.referencia} ${a.detalhe}`.toLowerCase().includes(b)));
-  }, [alertas, gestor, loja, busca]);
+    return !b || `${a.material} ${a.descricao} ${a.pedido} ${a.referencia} ${a.detalhe}`.toLowerCase().includes(b);
+  }, [busca]);
+
+  const filtrados = React.useMemo(
+    () => alertas.filter((a) => textoOk(a) && passa(a)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [alertas, gestores, lojasSel, subgrupos, motivos, tipo, textoOk]);
+
+  const opcoesDe = (d: Dim): Opcao[] => {
+    const m = new Map<string, number>();
+    for (const a of alertas) {
+      if (a.tipo !== tipo || !textoOk(a) || !passa(a, d)) continue;
+      const v = valorDe(a, d);
+      if (!v) continue;
+      m.set(v, (m.get(v) || 0) + a.pecas);
+    }
+    for (const v of marc[d]) if (!m.has(v)) m.set(v, 0);
+    return Array.from(m.entries()).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).map(([valor, pecas]) => ({ valor, rotulo: valor, pecas }));
+  };
 
   const porTipo = React.useMemo(() => {
     const m = new Map<TipoAlerta, { linhas: number; pecas: number; valor: number }>();
@@ -111,7 +195,8 @@ const AcompanhamentoPage: React.FC = () => {
     () => filtrados.filter((a) => a.tipo === tipo).sort((x, y) => y.pecas - x.pecas || x.loja.localeCompare(y.loja)),
     [filtrados, tipo],
   );
-  React.useEffect(() => setMostrar(POR_PAGINA), [tipo, gestor, loja, busca, idA, idB, desde]);
+  React.useEffect(() => setMostrar(POR_PAGINA), [tipo, gestores, lojasSel, subgrupos, motivos, busca, idA, idB, mesesSel]);
+  React.useEffect(() => setMotivos([]), [tipo]);
 
   const resumoGestor = React.useMemo(() => {
     const m = new Map<string, { linhas: number; pecas: number }>();
@@ -119,19 +204,13 @@ const AcompanhamentoPage: React.FC = () => {
     return Array.from(m.entries()).sort((a, b) => b[1].pecas - a[1].pecas);
   }, [linhas]);
 
-  const gestores = React.useMemo(() => Array.from(new Set(alertas.map((a) => a.gestor).filter(Boolean))).sort(), [alertas]);
-  const lojas = React.useMemo(
-    () => Array.from(new Set(alertas.filter((a) => !gestor || a.gestor === gestor).map((a) => a.loja).filter(Boolean))).sort(),
-    [alertas, gestor],
-  );
-
   const exportar = async () => {
     const wb = XLSX.utils.book_new();
     const head = { font: { bold: true, color: { rgb: "FFFFFF" }, name: "Arial", sz: 10 }, fill: { fgColor: { rgb: "C00000" } } };
     const resumo: any[][] = [
       [`Acompanhamento da carteira: ${dataBR(fotoA?.data || "")} → ${idB === ATUAL ? `carteira atual (${dataBR(fotoB?.data || "")})` : dataBR(fotoB?.data || "")}`],
-      [desde ? `Mês de recebimento a partir de ${nomeMes(desde)}` : "Todos os meses"],
-      [gestor || loja ? `Filtro: ${[gestor, loja].filter(Boolean).join(" · ")}` : ""],
+      [mesesSel.length ? `Mês de recebimento: ${mesesSel.map(nomeMes).join(", ")}` : "Todos os meses"],
+      [[...gestores, ...lojasSel, ...subgrupos].length ? `Filtro: ${[...gestores, ...lojasSel, ...subgrupos].join(" · ")}` : ""],
       [],
       ["Alerta", "Linhas", "Peças", "Valor NF", "O que é"],
       ...TIPOS.map((t) => { const x = porTipo.get(t.id)!; return [t.nome, x.linhas, x.pecas, Math.round(x.valor), t.ajuda]; }),
@@ -140,14 +219,14 @@ const AcompanhamentoPage: React.FC = () => {
     ["A5", "B5", "C5", "D5", "E5"].forEach((c) => { if (ws[c]) ws[c].s = head; });
     ws["!cols"] = [{ wch: 32 }, { wch: 9 }, { wch: 10 }, { wch: 14 }, { wch: 70 }];
     XLSX.utils.book_append_sheet(wb, ws, "Resumo");
-    const cab = ["Gestor", "Loja", "Pedido", "Item", "Material", "Descrição", "O que mudou", "Peças", "Valor NF", "Mês receb. antes", "Mês receb. agora", "Status antes", "Status agora", "Qtde antes", "Qtde agora", "Referência do pedido", "Customer"];
+    const cab = ["Gestor", "Loja", "Pedido", "Item", "Material", "Descrição", "SubGrupo", "Motivo", "O que mudou", "Peças", "Valor NF", "Mês receb. antes", "Mês receb. agora", "Status antes", "Status agora", "Qtde antes", "Qtde agora", "Referência do pedido", "Customer"];
     for (const t of TIPOS) {
       const ls = filtrados.filter((a) => a.tipo === t.id).sort((x, y) => y.pecas - x.pecas);
       if (!ls.length) continue;
-      const s = XLSX.utils.aoa_to_sheet([cab, ...ls.map((a) => [a.gestor, a.loja, a.pedido, a.item, a.material, a.descricao, a.detalhe, a.pecas, a.valor,
+      const s = XLSX.utils.aoa_to_sheet([cab, ...ls.map((a) => [a.gestor, a.loja, a.pedido, a.item, a.material, a.descricao, a.subgrupo, a.motivo, a.detalhe, a.pecas, a.valor,
         a.mesAntes, a.mesAgora, a.statusAntes, a.statusAgora, a.qtdAntes, a.qtdAgora, a.referencia, a.customer])]);
       cab.forEach((_, i) => { const c = XLSX.utils.encode_cell({ r: 0, c: i }); if (s[c]) s[c].s = head; });
-      s["!cols"] = [14, 30, 12, 6, 9, 34, 46, 7, 11, 10, 10, 18, 18, 9, 9, 22, 12].map((w) => ({ wch: w }));
+      s["!cols"] = [14, 30, 12, 6, 9, 34, 14, 20, 46, 7, 11, 10, 10, 18, 18, 9, 9, 22, 12].map((w) => ({ wch: w }));
       s["!autofilter"] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: ls.length, c: cab.length - 1 } }) };
       XLSX.utils.book_append_sheet(wb, s, t.nome.slice(0, 31));
     }
@@ -234,24 +313,13 @@ const AcompanhamentoPage: React.FC = () => {
             {fotos?.map((f) => <option key={f.id} value={f.id}>{dataBR(f.data)}{f.ignorada ? " (com problema)" : ""}</option>)}
           </select>
         </label>
-        <label className="space-y-1"><div className="text-[10px] font-bold text-gray-500 uppercase">Recebimento a partir de</div>
-          <select className={sel} value={desde} onChange={(e) => setDesde(e.target.value)}>
-            <option value="">Todos os meses</option>
-            {MESES.map((m) => <option key={m} value={m}>{nomeMes(m)}</option>)}
-          </select>
-        </label>
-        <label className="space-y-1"><div className="text-[10px] font-bold text-gray-500 uppercase">Gestor</div>
-          <select className={sel} value={gestor} onChange={(e) => { setGestor(e.target.value); setLoja(""); }}>
-            <option value="">Todos</option>
-            {gestores.map((g) => <option key={g}>{g}</option>)}
-          </select>
-        </label>
-        <label className="space-y-1"><div className="text-[10px] font-bold text-gray-500 uppercase">Loja</div>
-          <select className={cn(sel, "max-w-[220px]")} value={loja} onChange={(e) => setLoja(e.target.value)}>
-            <option value="">Todas</option>
-            {lojas.map((l) => <option key={l}>{l}</option>)}
-          </select>
-        </label>
+        <MultiFiltro titulo="Mês de recebimento" opcoes={mesesDisp.map((m) => ({ valor: m, rotulo: nomeMes(m), pecas: 0 })).reverse()}
+          marcados={mesesSel} onChange={setMeses}
+          atalhos={[{ rotulo: "A partir de dez/26", valores: desdeDez }, { rotulo: "Até nov/26", valores: mesesDisp.filter((m) => m < "2026-12") }]} />
+        <MultiFiltro titulo="O que mudou" opcoes={opcoesDe("motivo")} marcados={motivos} onChange={setMotivos} />
+        <MultiFiltro titulo="Gestor" opcoes={opcoesDe("gestor")} marcados={gestores} onChange={(v) => { setGestores(v); setLojasSel([]); }} />
+        <MultiFiltro titulo="Loja" opcoes={opcoesDe("loja")} marcados={lojasSel} onChange={setLojasSel} />
+        <MultiFiltro titulo="SubGrupo" opcoes={opcoesDe("subgrupo")} marcados={subgrupos} onChange={setSubgrupos} />
         <label className="space-y-1 flex-1 min-w-[180px]"><div className="text-[10px] font-bold text-gray-500 uppercase">Buscar</div>
           <div className="relative"><Search size={13} className="absolute left-3 top-3 text-gray-400" />
             <input className={cn(sel, "w-full pl-8 font-medium")} placeholder="material, descrição, pedido…" value={busca} onChange={(e) => setBusca(e.target.value)} />
@@ -313,7 +381,7 @@ const AcompanhamentoPage: React.FC = () => {
                         <td className="p-2 font-bold whitespace-nowrap">{a.gestor}</td>
                         <td className="p-2">{a.loja}</td>
                         <td className="p-2 whitespace-nowrap">{a.pedido} / {a.item}<div className="text-[10px] text-gray-400 max-w-[160px] truncate">{a.referencia}</div></td>
-                        <td className="p-2"><span className="font-bold">{a.material}</span><div className="text-[10px] text-gray-500 max-w-[220px]">{a.descricao}</div></td>
+                        <td className="p-2"><span className="font-bold">{a.material}</span><div className="text-[10px] text-gray-500 max-w-[220px]">{a.descricao}</div>{a.subgrupo && <div className="text-[9px] font-bold text-gray-400 uppercase">{a.subgrupo}</div>}</td>
                         <td className="p-2 min-w-[200px]">{a.detalhe}</td>
                         <td className="p-2 text-right font-bold">{formatNumber(a.pecas)}</td>
                         <td className="p-2 text-right whitespace-nowrap">{formatCurrency(a.valor)}</td>
@@ -337,7 +405,7 @@ const AcompanhamentoPage: React.FC = () => {
               <table className="w-full text-xs">
                 <tbody>
                   {resumoGestor.map(([g, x]) => (
-                    <tr key={g} className="border-t border-gray-50 cursor-pointer hover:bg-gray-50" onClick={() => { setGestor(g === "(sem gestor)" ? "" : g); setLoja(""); }}>
+                    <tr key={g} className="border-t border-gray-50 cursor-pointer hover:bg-gray-50" onClick={() => { if (g !== "(sem gestor)") { setGestores([g]); setLojasSel([]); } }}>
                       <td className="py-1.5 font-bold">{g}</td>
                       <td className="py-1.5 text-right text-gray-500">{formatNumber(x.linhas)} l.</td>
                       <td className="py-1.5 text-right font-bold">{formatNumber(x.pecas)} pç</td>
