@@ -58,7 +58,9 @@ class Dic:
 
 
 def foto(path):
-    d = pd.read_excel(path, sheet_name=0, usecols=lambda c: c in COLS, dtype=str)
+    xl = pd.ExcelFile(path)
+    aba = 'Carteira' if 'Carteira' in xl.sheet_names else xl.sheet_names[0]
+    d = pd.read_excel(xl, sheet_name=aba, usecols=lambda c: c in COLS, dtype=str)
     for c in COLS:
         if c not in d:
             d[c] = ''
