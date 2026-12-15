@@ -13,6 +13,7 @@ import {
 import { useAuth } from "./AuthContext";
 import { fixBrokenAccents } from "../lib/utils";
 import { carteiraDemo, ehLoginDemo } from "../services/carteiraDemo";
+import { garantirFotoAtual } from "../services/carteiraFotos";
 
 export interface SyncResult {
   count: number;
@@ -192,6 +193,21 @@ export const DataProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       console.error("Auto-sync database failed on login:", error);
     });
   }, [userProfile?.uid, userProfile?.blocked]);
+
+  // Acompanhamento da carteira: o master grava a "foto" da semana quando a carteira muda
+  // (uma por Data de Atualização). Roda em segundo plano e não atrapalha o app se falhar.
+  const fotoFeitaRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (userProfile?.role !== "master" || !dataSourceDate || rawOrders.length === 0) return;
+    if (fotoFeitaRef.current === dataSourceDate) return;
+    fotoFeitaRef.current = dataSourceDate;
+    const t = setTimeout(() => {
+      garantirFotoAtual(rawOrders, dataSourceDate, userProfile.email)
+        .then((f) => { if (f) console.info(`Foto da carteira ${f.id} gravada (${f.linhas} linhas).`); })
+        .catch((e) => { console.warn("Foto da carteira não gravada:", e); fotoFeitaRef.current = null; });
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [rawOrders, dataSourceDate, userProfile?.role]);
 
   // Filter orders based on user permission profile
   useEffect(() => {

@@ -1,5 +1,5 @@
 import React from "react";
-import { LayoutDashboard, Table, Database, Menu, X, CheckSquare, XSquare, LogOut, User, Sparkles } from "lucide-react";
+import { LayoutDashboard, Table, Database, Menu, X, CheckSquare, XSquare, LogOut, User, Sparkles, Radar } from "lucide-react";
 import { cn } from "../lib/utils";
 import { useAuth } from "../context/AuthContext";
 import { useData } from "../context/DataContext";
@@ -30,9 +30,13 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "analysis", label: "Análise", icon: Table },
     { id: "release", label: "Liberar & Cancelar", icon: CheckSquare },
+    { id: "acomp", label: "Acompanhamento", icon: Radar },
     { id: "fw27", label: FW27_ATIVA ? "Sugestão FW27" : "FW27 encerrado", icon: Sparkles },
     { id: "sync", label: "Banco", icon: Database },
-  ].filter((it) => it.id !== "fw27" || FW27_ATIVA || userProfile?.role === "master");
+  ]
+    .filter((it) => it.id !== "fw27" || FW27_ATIVA || userProfile?.role === "master")
+    // Acompanhamento da carteira: só master e administradores
+    .filter((it) => it.id !== "acomp" || userProfile?.role === "master" || userProfile?.role === "admin");
   // FW27 encerrado: item pequeno, só para o master consultar
   const compacto = (id: string) => id === "fw27" && !FW27_ATIVA;
 
@@ -170,7 +174,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
               <item.icon size={compacto(item.id) ? 14 : 20} />
             </div>
             <span className={cn("font-bold uppercase tracking-tighter", compacto(item.id) ? "text-[8px]" : "text-[10px]")}>
-              {item.id === 'release' ? 'LIB. | CANC.' : item.id === 'fw27' ? 'FW27' : item.label}
+              {item.id === 'release' ? 'LIB. | CANC.' : item.id === 'fw27' ? 'FW27' : item.id === 'acomp' ? 'ACOMP.' : item.label}
             </span>
           </button>
         ))}

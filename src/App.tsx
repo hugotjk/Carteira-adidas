@@ -15,6 +15,7 @@ const AnalysisPage = lazy(() => import("./pages/AnalysisPage"));
 const ReleasePage = lazy(() => import("./pages/ReleasePage"));
 const SyncPage = lazy(() => import("./pages/SyncPage"));
 const SugestaoFW27Page = lazy(() => import("./pages/SugestaoFW27Page"));
+const AcompanhamentoPage = lazy(() => import("./pages/AcompanhamentoPage"));
 
 const PageLoader = () => (
   <div className="flex flex-col items-center justify-center min-h-[80vh] space-y-4">
@@ -73,6 +74,8 @@ function AppContent() {
       case "fw27":
         // Programação FW27 encerrada: só o master ainda abre (acompanhamento e histórico).
         return FW27_ATIVA || userProfile.role === "master" ? <SugestaoFW27Page /> : <DashboardPage />;
+      case "acomp":
+        return userProfile.role === "master" || userProfile.role === "admin" ? <AcompanhamentoPage /> : <DashboardPage />;
       case "sync":
         return <SyncPage />;
       default:
